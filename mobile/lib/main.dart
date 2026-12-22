@@ -5,8 +5,8 @@ import 'screens/home_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final token = await AuthService.getToken();
-  runApp(ExpenseTrackerApp(isLoggedIn: token != null));
+  final isLoggedIn = await AuthService.restoreSession();
+  runApp(ExpenseTrackerApp(isLoggedIn: isLoggedIn));
 }
 
 class ExpenseTrackerApp extends StatelessWidget {

@@ -1,23 +1,31 @@
+import 'cells.dart';
+
 class ExpenseItem {
   final int id;
   final int categoryId;
   final String name;
   final double projected;
   final double actual;
-  final double difference;
   final int order;
 
-  ExpenseItem({required this.id, required this.categoryId, required this.name, required this.projected, required this.actual, required this.difference, required this.order});
+  ExpenseItem({required this.id, required this.categoryId, required this.name, required this.projected, required this.actual, required this.order});
 
-  factory ExpenseItem.fromJson(Map<String, dynamic> j) => ExpenseItem(
-        id: j['id'],
-        categoryId: j['category_id'],
-        name: j['name'],
-        projected: (j['projected'] as num).toDouble(),
-        actual: (j['actual'] as num).toDouble(),
-        difference: (j['difference'] as num).toDouble(),
-        order: j['order'],
-      );
+  double get difference => actual - projected;
+
+  /// Columns: id | category_id | name | projected | actual | order
+  static ExpenseItem? fromRow(List<Object?> row) {
+    final id = cellInt(row, 0);
+    final categoryId = cellInt(row, 1);
+    if (id == null || categoryId == null) return null;
+    return ExpenseItem(
+      id: id,
+      categoryId: categoryId,
+      name: cellString(row, 2),
+      projected: cellDouble(row, 3),
+      actual: cellDouble(row, 4),
+      order: cellInt(row, 5) ?? 0,
+    );
+  }
 }
 
 class ExpenseCategory {
@@ -29,11 +37,17 @@ class ExpenseCategory {
 
   ExpenseCategory({required this.id, required this.budgetId, required this.name, required this.order, required this.items});
 
-  factory ExpenseCategory.fromJson(Map<String, dynamic> j) => ExpenseCategory(
-        id: j['id'],
-        budgetId: j['budget_id'],
-        name: j['name'],
-        order: j['order'],
-        items: (j['items'] as List).map((i) => ExpenseItem.fromJson(i)).toList(),
-      );
+  /// Columns: id | budget_id | name | order. Items are attached separately.
+  static ExpenseCategory? fromRow(List<Object?> row, List<ExpenseItem> allItems) {
+    final id = cellInt(row, 0);
+    final budgetId = cellInt(row, 1);
+    if (id == null || budgetId == null) return null;
+    return ExpenseCategory(
+      id: id,
+      budgetId: budgetId,
+      name: cellString(row, 2),
+      order: cellInt(row, 3) ?? 0,
+      items: allItems.where((i) => i.categoryId == id).toList(),
+    );
+  }
 }

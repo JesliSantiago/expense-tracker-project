@@ -1,8 +1,5 @@
 import 'package:flutter/material.dart';
 import '../models/budget.dart';
-import '../models/expense_category.dart';
-import '../models/income_entry.dart';
-import '../models/saving_entry.dart';
 import '../services/auth_service.dart';
 import '../services/budget_service.dart';
 import '../services/suggestion_service.dart';
@@ -31,9 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _init() async {
     try {
-      final current = await BudgetService.getOrCreateCurrentBudget();
-      final all = await BudgetService.fetchBudgets();
-      all.sort((a, b) => b.year != a.year ? b.year.compareTo(a.year) : b.month.compareTo(a.month));
+      final (current, all) = await BudgetService.loadBudgetsEnsuringCurrent();
 
       final now = DateTime.now();
       final prevMonth = now.month == 1 ? 12 : now.month - 1;
@@ -45,20 +40,14 @@ class _HomeScreenState extends State<HomeScreen> {
         _currentBudget = current;
         _allBudgets = all;
       });
-    } catch (e) {
-      final msg = e.toString().replaceFirst('Exception: ', '');
-      // Auto-redirect on expired/invalid token
-      final isAuthError = msg.toLowerCase().contains('token') ||
-          msg.toLowerCase().contains('unauthorized') ||
-          msg.toLowerCase().contains('401');
-      if (isAuthError && mounted) {
-        await AuthService.logout();
-        if (mounted) {
-          Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
-        }
-        return;
+    } on NotSignedInException {
+      // Google access expired or was revoked → back to login.
+      await AuthService.signOut();
+      if (mounted) {
+        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
       }
-      setState(() => _error = msg);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -67,13 +56,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _seedFromBudget(int budgetId) async {
     if (await SuggestionService.isSeededFromBudget(budgetId)) return;
     try {
-      final income     = await BudgetService.fetchIncome(budgetId);
-      final savings    = await BudgetService.fetchSavings(budgetId);
-      final categories = await BudgetService.fetchExpenses(budgetId);
+      final data = await BudgetService.loadBudget(budgetId);
 
-      await SuggestionService.seedNames('income',  income.map((e) => e.name).toList());
-      await SuggestionService.seedNames('savings', savings.map((e) => e.name).toList());
-      for (final cat in categories) {
+      await SuggestionService.seedNames('income',  data.income.map((e) => e.name).toList());
+      await SuggestionService.seedNames('savings', data.savings.map((e) => e.name).toList());
+      for (final cat in data.categories) {
         await SuggestionService.seedNames(cat.name.toLowerCase(), cat.items.map((i) => i.name).toList());
       }
       await SuggestionService.markBudgetSeeded(budgetId);
@@ -120,7 +107,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ElevatedButton(
                   onPressed: () async {
                     final nav = Navigator.of(context);
-                    await AuthService.logout();
+                    await AuthService.signOut();
                     if (mounted) {
                       nav.pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));
                     }

@@ -1,110 +1,109 @@
 # expense-tracker-project
 
-A personal monthly budgeting app — a Flutter mobile frontend backed by a FastAPI Python API.
+A personal monthly budgeting app built with Flutter. There is no server: each user signs in
+with Google and their data is stored in a **Google Sheet in their own Drive**.
 
 Each month gets its own **budget**, split into three sections, and every line tracks a
 **projected** amount against an **actual** amount:
 
-- **Income** — e.g. Salary / Wages
-- **Savings** — e.g. Emergency Fund
-- **Expenses** — grouped into categories (the app creates *Fixed Expenses* and *Variable Expenses* by default)
+- **Income**: e.g. Salary / Wages
+- **Savings**: e.g. Emergency Fund
+- **Expenses**: grouped into categories (the app creates *Fixed Expenses* and *Variable Expenses* by default)
 
-A summary view rolls these up into totals, net income, % of income saved, and disposable income.
+The Summary tab rolls these up into totals, net income, % of income saved, and disposable income.
+
+## How storage works
+
+On first sign-in the app creates a spreadsheet called **Expense Tracker** in the user's Drive.
+On later sign-ins it finds that spreadsheet again (by a hidden Drive tag, so renaming or
+moving it is fine) and reads and writes it. If a tab has been deleted, it is re-created.
+
+The app asks only for the `drive.file` permission, so it can see **only the files it created**,
+not the rest of the user's Drive.
+
+The spreadsheet has one tab per table. Row 1 is a header and column A is a numeric `id`:
+
+| Tab | Columns |
+|---|---|
+| `Budgets` | id, month, year, label, created_at |
+| `Income` | id, budget_id, name, projected, actual, order |
+| `Savings` | id, budget_id, name, projected, actual, order |
+| `ExpenseCategories` | id, budget_id, name, order |
+| `ExpenseItems` | id, category_id, name, projected, actual, order |
+
+You can edit values directly in Sheets and they will show up in the app after a refresh.
+**Don't reorder, insert or rename columns**: the app reads columns by position.
 
 ## Structure
 
 ```
 expense-tracker-project/
-├── backend/                  # FastAPI REST API
-│   ├── app/
-│   │   ├── main.py           # App entry point, CORS, router registration
-│   │   ├── config.py         # Settings loaded from .env
-│   │   ├── database.py       # SQLAlchemy engine & session
-│   │   ├── auth.py           # Password hashing, JWT creation & current-user dependency
-│   │   ├── models/           # SQLAlchemy models (User, Budget, Income, Saving, Expense)
-│   │   ├── schemas/          # Pydantic request/response schemas
-│   │   └── routes/           # API endpoints, one module per resource
-│   ├── alembic/              # Migration scaffolding (no migrations yet)
-│   ├── requirements.txt
-│   ├── Procfile              # Start command for Heroku/Railway-style hosts
-│   ├── .env                  # Local secrets (git-ignored)
-│   └── .env.example          # Template — safe to commit
-└── mobile/                   # Flutter app
+└── mobile/
     └── lib/
-        ├── main.dart         # Entry point; routes to Login or Home based on saved token
-        ├── config/           # API base URL
-        ├── models/           # Dart data classes mirroring the API
-        ├── services/         # API client (auth, budgets) & local name suggestions
-        ├── screens/          # Login, Register, Home, Budget detail
-        ├── widgets/          # Add-entry sheet, entry tile, summary card
-        └── theme/            # App colours
+        ├── main.dart                 # Restores Google session, routes to Login or Home
+        ├── config/google_config.dart # OAuth client IDs (via --dart-define)
+        ├── models/                   # Data classes, parsed from sheet rows
+        ├── services/
+        │   ├── auth_service.dart     # Google Sign-In + authorized API clients
+        │   ├── sheets_store.dart     # Find/create the spreadsheet; read & append rows
+        │   ├── budget_service.dart   # Budget-level operations on top of the store
+        │   └── suggestion_service.dart # On-device name suggestions
+        ├── screens/                  # Login, Home, Budget detail
+        ├── widgets/                  # Add-entry sheet, entry tile, summary card
+        └── theme/                    # App colours
 ```
 
-## Backend setup
+## Google Cloud setup (one time)
 
-```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env        # then set SECRET_KEY to a long random string
-uvicorn app.main:app --reload
-```
+1. In the [Google Cloud Console](https://console.cloud.google.com/), create a project.
+2. **APIs & Services → Library**: enable **Google Sheets API** and **Google Drive API**.
+3. **Google Auth Platform → Branding / Audience**: configure the consent screen as *External*.
+   While it is in *Testing* mode, add each Gmail account that will use the app under **Test users**.
+4. **Data Access**: add the scope `https://www.googleapis.com/auth/drive.file`.
+5. **Clients**: create two OAuth clients:
+   - **Web application**: no settings needed. Copy its client ID; this is your `GOOGLE_SERVER_CLIENT_ID`.
+   - **Android**: package name `com.expensetracker.expense_tracker` and the SHA-1 of your
+     signing key. For the debug key:
+     ```bash
+     keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android
+     ```
+     Add a second Android client with your release key's SHA-1 when you publish.
+   - *(iOS only)* an **iOS** client with bundle ID `com.expensetracker.expenseTracker`; see the
+     [google_sign_in_ios setup](https://pub.dev/packages/google_sign_in_ios#ios-integration).
 
-Tables are created automatically on startup. Interactive API docs are at
-`http://localhost:8000/docs` once running.
+Client IDs are not secrets, but they're passed in at build time rather than committed.
 
-### API overview
+## Running
 
-All endpoints except `/health` and `/auth/*` require an `Authorization: Bearer <token>` header.
-Users can only access their own budgets.
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health` | Health check |
-| POST | `/auth/register` | Create an account |
-| POST | `/auth/login` | Get a JWT access token |
-| GET, POST | `/budgets` | List / create budgets (one per month & year) |
-| GET, PATCH, DELETE | `/budgets/{id}` | Read / update / delete a budget |
-| GET, POST | `/budgets/{id}/income` | List / add income entries |
-| PATCH, DELETE | `/budgets/{id}/income/{entry_id}` | Update / delete an income entry |
-| GET, POST | `/budgets/{id}/savings` | List / add saving entries |
-| PATCH, DELETE | `/budgets/{id}/savings/{entry_id}` | Update / delete a saving entry |
-| GET, POST | `/budgets/{id}/expenses/categories` | List (with items) / add expense categories |
-| PATCH, DELETE | `/budgets/{id}/expenses/categories/{cat_id}` | Update / delete a category |
-| POST | `/budgets/{id}/expenses/categories/{cat_id}/items` | Add an expense item |
-| PATCH, DELETE | `/budgets/{id}/expenses/items/{item_id}` | Update / delete an expense item |
-| GET | `/budgets/{id}/summary` | Totals, net, % saved, disposable income |
-
-## Mobile setup
-
-Requires the Flutter SDK (Dart >= 3.0).
+Requires the Flutter SDK (Dart >= 3.0) and the Android SDK (or Xcode for iOS).
+Google Sign-In supports **Android, iOS and macOS** in this app; Windows/Linux desktop are not supported.
 
 ```bash
 cd mobile
 flutter pub get
-flutter run
+flutter run --dart-define=GOOGLE_SERVER_CLIENT_ID=<web-client-id>.apps.googleusercontent.com
 ```
 
-The app talks to the backend at the URL in `mobile/lib/config/api_config.dart`
-(default `http://localhost:8000`). Change it depending on where you run the app:
+Release build:
 
-- **Windows / web / iOS simulator:** `http://localhost:8000`
-- **Android emulator:** `http://10.0.2.2:8000`
-- **Physical device:** your computer's LAN IP, e.g. `http://192.168.x.x:8000`
-  (start the backend with `uvicorn app.main:app --host 0.0.0.0 --reload`)
-
-## Database
-
-Uses SQLite locally by default (`backend/expense_tracker.db`, git-ignored). To switch to
-PostgreSQL, update `DATABASE_URL` in `.env`:
-
-```
-DATABASE_URL=postgresql://user:password@localhost:5432/expense_tracker
+```bash
+flutter build apk --release --dart-define=GOOGLE_SERVER_CLIENT_ID=<web-client-id>.apps.googleusercontent.com
 ```
 
-## Deployment
+### Troubleshooting sign-in
 
-`backend/Procfile` runs `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. On the host, set
-`SECRET_KEY`, `DATABASE_URL` (use PostgreSQL — SQLite files don't persist on most platforms),
-`DEBUG=false`, and `ALLOWED_ORIGINS`.
+- **"serverClientId must be provided"**: you forgot the `--dart-define`.
+- **Sign-in sheet closes immediately / `DEVELOPER_ERROR`**: the SHA-1 or package name on the
+  Android OAuth client doesn't match the key the app was signed with.
+- **"Access blocked: app has not completed verification"**: add the account under *Test users*.
+
+## Tests
+
+```bash
+cd mobile
+flutter test
+```
+
+On Windows, `flutter test` fails to start if the project path contains an apostrophe
+(e.g. `C:\Users\Jane's PC\...`). Map the folder to a drive letter and run from there:
+`subst T: "<path to mobile>"`, `T:`, `flutter test`, then `subst T: /D`.

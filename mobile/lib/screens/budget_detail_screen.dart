@@ -63,18 +63,26 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen>
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final results = await Future.wait([
-        BudgetService.fetchIncome(widget.budget.id),
-        BudgetService.fetchSavings(widget.budget.id),
-        BudgetService.fetchOrCreateExpenseCategories(widget.budget.id),
-        BudgetService.fetchSummary(widget.budget.id),
-      ]);
+      final data = await BudgetService.loadBudget(widget.budget.id);
+      if (!mounted) return;
       setState(() {
-        _income    = results[0] as List<IncomeEntry>;
-        _savings   = results[1] as List<SavingEntry>;
-        _expenses  = results[2] as List<ExpenseCategory>;
-        _summary   = results[3] as BudgetSummary;
+        _income   = data.income;
+        _savings  = data.savings;
+        _expenses = data.categories;
+        _summary  = data.summary;
       });
+    } on NotSignedInException {
+      await AuthService.signOut();
+      if (mounted) {
+        Navigator.pushAndRemoveUntil(context,
+            MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Could not load from Google Sheets: ${e.toString().replaceFirst('Exception: ', '')}'),
+        ));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -272,6 +280,11 @@ class _BudgetDrawer extends StatelessWidget {
                 style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
             Text('${monthNames[now.month]} ${now.year}',
                 style: const TextStyle(color: AppColors.textSub, fontSize: 13)),
+            if (AuthService.email != null) ...[
+              const SizedBox(height: 6),
+              Text('Synced to Google Sheets · ${AuthService.email}',
+                  style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+            ],
           ]),
         ),
         Expanded(
@@ -321,7 +334,7 @@ class _BudgetDrawer extends StatelessWidget {
           leading: const Icon(Icons.logout, color: AppColors.textMuted),
           title: const Text('Logout', style: TextStyle(color: AppColors.textMuted)),
           onTap: () async {
-            await AuthService.logout();
+            await AuthService.signOut();
             if (context.mounted) {
               Navigator.pushAndRemoveUntil(context,
                   MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
@@ -625,7 +638,7 @@ class _CategorySection extends StatelessWidget {
           onPressed: () async {
             final result = await showAddEntrySheet(context, title: 'Add ${category.name} Item', historyKey: category.name.toLowerCase());
             if (result != null) {
-              await BudgetService.addExpenseItem(budgetId, category.id, result.$1, result.$2, result.$3);
+              await BudgetService.addExpenseItem(category.id, result.$1, result.$2, result.$3);
               onChanged();
             }
           },
